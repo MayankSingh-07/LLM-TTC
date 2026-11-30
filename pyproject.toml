@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ttc-engine"
+version = "0.1.0"
+description = "Test-Time Compute (TTC) Inference Scaling Engine for local OpenAI-compatible LLMs"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "openai>=1.30.0",
+    "datasets>=2.19.0",
+    "matplotlib>=3.8.0",
+    "rich>=13.7.0",
+    "typer>=0.12.0",
+    "pytest>=8.0.0",
+    "numpy>=1.26.0",
+]
+
+[project.scripts]
+ttc = "ttc.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

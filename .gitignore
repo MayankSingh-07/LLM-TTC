@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+
+# Results & data caches
+results/*
+!results/.gitkeep
+.cache/
+
+# IDE & OS
+.DS_Store
+.vscode/
+.idea/

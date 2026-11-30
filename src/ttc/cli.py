@@ -1,0 +1,360 @@
+"""Typer + Rich CLI for running TTC benchmarks, plotting, and live demos."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Optional
+
+import typer
+from rich.columns import Columns
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+
+from ttc.client import AsyncTTCClient
+from ttc.config import (
+    BenchmarkConfig,
+    EndpointConfig,
+    ModelConfig,
+    StrategyConfig,
+    VerifyMode,
+    default_benchmark_strategies,
+)
+from ttc.runner import StrategySummary, run_benchmark
+from ttc.strategies import StrategyResult, run_greedy, run_majority_vote, run_self_verify
+from ttc.visualize import generate_all_reports
+
+app = typer.Typer(
+    name="ttc",
+    help="Test-Time Compute (TTC) Inference Scaling Engine for local OpenAI-compatible LLMs.",
+    no_args_is_help=True,
+    rich_markup_mode="rich",
+)
+console = Console()
+
+
+def _parse_strategy_list(
+    strategies: Optional[str],
+    budgets: str,
+    k_rounds: int,
+    verify_mode: VerifyMode,
+) -> list[StrategyConfig]:
+    """Build StrategyConfig list from CLI flags."""
+    if not strategies:
+        return default_benchmark_strategies()
+
+    requested = [s.strip().lower() for s in strategies.split(",") if s.strip()]
+    parsed_budgets = [int(b.strip()) for b in budgets.split(",") if b.strip()]
+    configs: list[StrategyConfig] = []
+
+    for name in requested:
+        if name == "greedy":
+            configs.append(StrategyConfig(name="greedy", n=1, temperature=0.0, top_p=1.0))
+        elif name == "majority_vote":
+            for n in parsed_budgets:
+                configs.append(
+                    StrategyConfig(name="majority_vote", n=n, temperature=0.7, top_p=0.9)
+                )
+        elif name == "self_verify":
+            for n in parsed_budgets:
+                configs.append(
+                    StrategyConfig(
+                        name="self_verify",
+                        n=n,
+                        temperature=0.7,
+                        top_p=0.9,
+                        verify_mode=verify_mode,
+                    )
+                )
+        elif name == "self_refine":
+            configs.append(
+                StrategyConfig(
+                    name="self_refine",
+                    n=1,
+                    k_rounds=k_rounds,
+                    temperature=0.0,
+                    top_p=1.0,
+                )
+            )
+        else:
+            raise typer.BadParameter(
+                f"Unknown strategy {name!r}. Choose from: greedy, majority_vote, self_verify, self_refine."
+            )
+
+    return configs
+
+
+def _print_summary_table(summaries: list[StrategySummary]) -> None:
+    table = Table(title="TTC Benchmark Summary", show_header=True, header_style="bold magenta")
+    table.add_column("Strategy", style="cyan")
+    table.add_column("Budget", justify="center")
+    table.add_column("Accuracy", justify="right", style="green")
+    table.add_column("Avg Comp Tokens", justify="right")
+    table.add_column("Avg Total Tokens", justify="right")
+    table.add_column("Avg Latency", justify="right")
+
+    for s in summaries:
+        budget = f"K={s.k_rounds}" if s.strategy_name == "self_refine" else f"N={s.n}"
+        table.add_row(
+            s.strategy,
+            budget,
+            f"{s.accuracy_pct:.2f}% ({s.num_correct}/{s.num_problems})",
+            f"{s.avg_completion_tokens:.1f}",
+            f"{s.avg_total_tokens:.1f}",
+            f"{s.avg_latency_sec:.2f}s",
+        )
+    console.print(table)
+
+
+@app.command()
+def run(
+    base_url: Optional[str] = typer.Option(
+        None, "--base-url", envvar="TTC_BASE_URL", help="OpenAI-compatible endpoint URL."
+    ),
+    api_key: Optional[str] = typer.Option(
+        None, "--api-key", envvar="TTC_API_KEY", help="API key for endpoint."
+    ),
+    model: Optional[str] = typer.Option(
+        None, "--model", envvar="TTC_MODEL", help="Model name served by endpoint."
+    ),
+    num_problems: int = typer.Option(
+        100, "--num-problems", "-n", min=1, help="Number of GSM8K test problems."
+    ),
+    seed: int = typer.Option(42, "--seed", help="Deterministic sampling seed."),
+    max_concurrency: int = typer.Option(
+        2, "--max-concurrency", min=1, help="Max concurrent inference requests."
+    ),
+    max_tokens: int = typer.Option(
+        1024, "--max-tokens", min=64, help="Max completion tokens per call."
+    ),
+    strategies: Optional[str] = typer.Option(
+        None,
+        "--strategies",
+        help="Comma-separated strategies (greedy,majority_vote,self_verify,self_refine). Defaults to full sweep.",
+    ),
+    budgets: str = typer.Option(
+        "4,8,16",
+        "--budgets",
+        help="Comma-separated sample budgets N for majority_vote/self_verify when --strategies is set.",
+    ),
+    k_rounds: int = typer.Option(
+        3, "--k-rounds", min=1, help="Refinement rounds K for self_refine."
+    ),
+    verify_mode: VerifyMode = typer.Option(
+        "weighted", "--verify-mode", help="Verification aggregation: weighted or best_of_n."
+    ),
+    output_dir: Path = typer.Option(
+        Path("results"), "--output-dir", "-o", help="Directory for JSONL checkpoints and plots."
+    ),
+    resume: bool = typer.Option(
+        True, "--resume/--no-resume", help="Resume from existing JSONL checkpoints."
+    ),
+    generate_plots: bool = typer.Option(
+        True, "--plot/--no-plot", help="Generate matplotlib plots and summary.md after run."
+    ),
+) -> None:
+    """Run the GSM8K Test-Time Compute benchmark sweep."""
+    endpoint = EndpointConfig(max_concurrency=max_concurrency)
+    if base_url:
+        endpoint.base_url = base_url
+    if api_key:
+        endpoint.api_key = api_key
+
+    model_cfg = ModelConfig(max_tokens=max_tokens)
+    if model:
+        model_cfg.model = model
+
+    strategy_configs = _parse_strategy_list(strategies, budgets, k_rounds, verify_mode)
+    bench_cfg = BenchmarkConfig(
+        endpoint=endpoint,
+        model=model_cfg,
+        strategies=strategy_configs,
+        num_problems=num_problems,
+        seed=seed,
+        output_dir=output_dir,
+    )
+
+    console.print(
+        Panel.fit(
+            f"[bold]Endpoint:[/bold] {endpoint.base_url}\n"
+            f"[bold]Model:[/bold] {model_cfg.model}\n"
+            f"[bold]Problems:[/bold] {num_problems} (seed={seed}) | "
+            f"[bold]Max Concurrency:[/bold] {max_concurrency}\n"
+            f"[bold]Strategies:[/bold] {', '.join(s.label for s in strategy_configs)}",
+            title="TTC Inference Scaling Engine",
+            border_style="blue",
+        )
+    )
+
+    summaries = asyncio.run(run_benchmark(bench_cfg, resume=resume, console=console))
+    _print_summary_table(summaries)
+
+    if generate_plots and summaries:
+        plot_paths, summary_path = generate_all_reports(output_dir, summaries=summaries)
+        console.print(f"[green]✓[/green] Generated {summary_path} and {len(plot_paths)} plots in {output_dir / 'plots'}")
+
+
+@app.command()
+def plot(
+    results_dir: Path = typer.Option(
+        Path("results"), "--results-dir", "-r", help="Directory containing strategy JSONL files."
+    ),
+) -> None:
+    """Generate plots and summary.md from existing JSONL benchmark results."""
+    plot_paths, summary_path = generate_all_reports(results_dir)
+    console.print(f"[green]✓[/green] Summary written to [bold]{summary_path}[/bold]")
+    for p in plot_paths:
+        console.print(f"[green]✓[/green] Plot saved to [bold]{p}[/bold]")
+
+
+def _format_vote_distribution(res: StrategyResult, include_weights: bool = False) -> str:
+    vote_counts: dict[str, int] = res.metadata.get("vote_counts", {})
+    weighted_votes: dict[str, float] = res.metadata.get("weighted_votes", {})
+    if not vote_counts:
+        return "[dim]No valid numeric answers extracted[/dim]"
+
+    total_votes = max(1, sum(vote_counts.values()))
+    sorted_items = sorted(
+        vote_counts.items(),
+        key=lambda kv: (
+            weighted_votes.get(kv[0], float(kv[1])) if include_weights else kv[1],
+            kv[1],
+        ),
+        reverse=True,
+    )
+
+    lines: list[str] = []
+    for ans, count in sorted_items:
+        bar_len = max(1, int(round((count / total_votes) * 16)))
+        bar = "█" * bar_len
+        marker = " [bold green]◀ winner[/bold green]" if ans == res.predicted_answer else ""
+        if include_weights and ans in weighted_votes:
+            lines.append(
+                f"[bold]{ans:>10}[/bold] | {bar:<16} {count}x (w={weighted_votes[ans]:.1f}){marker}"
+            )
+        else:
+            lines.append(f"[bold]{ans:>10}[/bold] | {bar:<16} {count}/{total_votes}{marker}")
+    return "\n".join(lines)
+
+
+@app.command()
+def demo(
+    problem: str = typer.Argument(..., help="Math problem to solve live."),
+    n: int = typer.Option(8, "--n", min=2, help="Sample budget N for Majority Vote & Self-Verify."),
+    base_url: Optional[str] = typer.Option(
+        None, "--base-url", envvar="TTC_BASE_URL", help="OpenAI-compatible endpoint URL."
+    ),
+    api_key: Optional[str] = typer.Option(
+        None, "--api-key", envvar="TTC_API_KEY", help="API key for endpoint."
+    ),
+    model: Optional[str] = typer.Option(
+        None, "--model", envvar="TTC_MODEL", help="Model name served by endpoint."
+    ),
+    max_concurrency: int = typer.Option(
+        2, "--max-concurrency", min=1, help="Max concurrent inference requests."
+    ),
+    max_tokens: int = typer.Option(
+        1024, "--max-tokens", min=64, help="Max completion tokens per call."
+    ),
+    verify_mode: VerifyMode = typer.Option(
+        "weighted", "--verify-mode", help="Self-Verify aggregation: weighted or best_of_n."
+    ),
+) -> None:
+    """Interactive live demo comparing Greedy (N=1), Majority Vote (N=8), and Self-Verify."""
+    endpoint = EndpointConfig(max_concurrency=max_concurrency)
+    if base_url:
+        endpoint.base_url = base_url
+    if api_key:
+        endpoint.api_key = api_key
+
+    model_cfg = ModelConfig(max_tokens=max_tokens)
+    if model:
+        model_cfg.model = model
+
+    console.print(Panel(f"[bold]{problem}[/bold]", title="Input Problem", border_style="cyan"))
+
+    async def _run_demo() -> tuple[StrategyResult, StrategyResult, StrategyResult]:
+        async with AsyncTTCClient(endpoint, model_cfg) as client:
+            greedy_cfg = StrategyConfig(name="greedy", n=1, temperature=0.0, top_p=1.0)
+            mv_cfg = StrategyConfig(name="majority_vote", n=n, temperature=0.7, top_p=0.9)
+            sv_cfg = StrategyConfig(
+                name="self_verify",
+                n=n,
+                temperature=0.7,
+                top_p=0.9,
+                verify_mode=verify_mode,
+            )
+
+            with console.status("[bold cyan]Running Greedy (N=1)..."):
+                greedy_res = await run_greedy(client, problem, greedy_cfg, model_cfg.system_prompt)
+            console.print(
+                f"[green]✓[/green] Greedy (N=1) -> [bold]{greedy_res.predicted_answer}[/bold] "
+                f"({greedy_res.completion_tokens} tok, {greedy_res.latency_sec:.2f}s)"
+            )
+
+            with console.status(f"[bold blue]Running Majority Vote (N={n})..."):
+                mv_res = await run_majority_vote(client, problem, mv_cfg, model_cfg.system_prompt)
+            console.print(
+                f"[green]✓[/green] Majority Vote (N={n}) -> [bold]{mv_res.predicted_answer}[/bold] "
+                f"({mv_res.completion_tokens} tok, {mv_res.latency_sec:.2f}s)"
+            )
+
+            with console.status(f"[bold green]Running Self-Verify (N={n}, {verify_mode})..."):
+                sv_res = await run_self_verify(client, problem, sv_cfg, model_cfg.system_prompt)
+            console.print(
+                f"[green]✓[/green] Self-Verify (N={n}) -> [bold]{sv_res.predicted_answer}[/bold] "
+                f"({sv_res.completion_tokens} tok, {sv_res.latency_sec:.2f}s)"
+            )
+
+            return greedy_res, mv_res, sv_res
+
+    greedy_res, mv_res, sv_res = asyncio.run(_run_demo())
+
+    base_tokens = max(1, greedy_res.total_tokens)
+    comparison = Table(title="Side-by-Side Strategy Comparison", header_style="bold magenta")
+    comparison.add_column("Strategy", style="cyan")
+    comparison.add_column("Final Answer", style="bold green", justify="center")
+    comparison.add_column("Completion Tokens", justify="right")
+    comparison.add_column("Total Tokens", justify="right")
+    comparison.add_column("Token Overhead", justify="right")
+    comparison.add_column("Latency", justify="right")
+
+    for label, res in [
+        ("Greedy (N=1)", greedy_res),
+        (f"Majority Vote (N={n})", mv_res),
+        (f"Self-Verify (N={n}, {verify_mode})", sv_res),
+    ]:
+        overhead = res.total_tokens / base_tokens
+        comparison.add_row(
+            label,
+            str(res.predicted_answer or "N/A"),
+            str(res.completion_tokens),
+            str(res.total_tokens),
+            f"{overhead:.1f}x",
+            f"{res.latency_sec:.2f}s",
+        )
+
+    console.print()
+    console.print(comparison)
+    console.print()
+
+    panels = [
+        Panel(
+            f"[bold]Answer:[/bold] {greedy_res.predicted_answer or 'N/A'}\n\n"
+            f"[dim]{(greedy_res.raw_trajectories[0]['text'][:320] + '...') if len(greedy_res.raw_trajectories[0]['text']) > 320 else greedy_res.raw_trajectories[0]['text']}[/dim]",
+            title="Greedy (N=1)",
+            border_style="white",
+        ),
+        Panel(
+            _format_vote_distribution(mv_res, include_weights=False),
+            title=f"Majority Vote Distribution (N={n})",
+            border_style="blue",
+        ),
+        Panel(
+            _format_vote_distribution(sv_res, include_weights=True),
+            title=f"Self-Verify Weighted Votes (N={n})",
+            border_style="green",
+        ),
+    ]
+    console.print(Columns(panels, equal=True, expand=True))
