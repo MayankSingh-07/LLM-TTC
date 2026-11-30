@@ -127,20 +127,40 @@ ttc demo "A train travels 60 miles per hour for 2.5 hours, then 80 miles per hou
 
 ---
 
-## Benchmark Results
+## Benchmark Results: Official Baseline vs. Local TTC Scaling
 
-Observed on **GSM8K test subset (`num_problems=5`, `seed=42`)** using **`Qwen2.5-3B-Instruct` (`Q4_K_M`, 2.10 GB GGUF)** served locally via `llama-server` (`-ngl 99 -np 2 -c 8192`) on an NVIDIA RTX 4050 (6 GB VRAM):
+Evaluated on the **GSM8K test split** (`openai/gsm8k`, `num_problems=100`, `seed=42`) using **`Qwen2.5-3B-Instruct` (`Q4_K_M`, 2.10 GB GGUF)** served locally via `llama-server` (`-ngl 99 -fa on -np 4 -c 16384`) on an NVIDIA RTX 4050 (6 GB VRAM), compared against the official published `Qwen2.5-3B-Instruct` FP16 score ([Qwen2.5 Blog](https://qwenlm.github.io/blog/qwen2.5/)).
 
-| Strategy | Family | Budget (N / K) | Accuracy (%) | Avg Completion Tokens | Avg Total Tokens | Avg Latency (s) | P95 Latency (s) |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `greedy_n1` | greedy | N=1 | 80.00% (4/5) | 305.4 | 412.4 | 3.61 | 4.55 |
-| `majority_vote_n4` | majority_vote | N=4 | 80.00% (4/5) | 1302.8 | 1730.8 | 8.46 | 10.22 |
-| `majority_vote_n8` | majority_vote | N=8 | 100.00% (5/5) | 2492.4 | 3348.4 | 15.87 | 18.23 |
-| `majority_vote_n16` | majority_vote | N=16 | 80.00% (4/5) | 5001.6 | 6713.6 | 32.41 | 37.34 |
-| `self_verify_weighted_n4` | self_verify | N=4 | 80.00% (4/5) | 2341.8 | 4594.8 | 15.71 | 17.12 |
-| `self_verify_weighted_n8` | self_verify | N=8 | 100.00% (5/5) | 4738.8 | 9352.0 | 31.79 | 34.85 |
-| `self_verify_weighted_n16` | self_verify | N=16 | 80.00% (4/5) | 9478.0 | 18615.2 | 63.81 | 67.84 |
-| `self_refine_k3` | self_refine | K=3 | 80.00% (4/5) | 1197.0 | 2760.6 | 14.30 | 17.77 |
+### Official vs. TTC Comparison
+
+| Model / Configuration | Eval Protocol | Problems | Accuracy (%) | Delta vs. Local Greedy | Delta vs. Official FP16 |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **Official `Qwen2.5-3B-Instruct` (FP16)** | 4-shot CoT (published) | 1,319 | **86.70%** | — | baseline |
+| Local `Q4_K_M` — `greedy_n1` | Zero-shot CoT, N=1 | 100 | 81.00% (81/100) | baseline | -5.70% |
+| Local `Q4_K_M` — `self_verify_weighted_n4` | Zero-shot CoT, N=4 + verify | 100 | 83.00% (83/100) | +2.00% | -3.70% |
+| Local `Q4_K_M` — `majority_vote_n4` | Zero-shot CoT, N=4 | 100 | 84.00% (84/100) | +3.00% | -2.70% |
+| Local `Q4_K_M` — `self_refine_k3` | Zero-shot CoT, K=3 rounds | 100 | 84.00% (84/100) | +3.00% | -2.70% |
+| **Local `Q4_K_M` — `majority_vote_n8`** | Zero-shot CoT, N=8 | 100 | **90.00%** (90/100) | **+9.00%** | **+3.30%** |
+
+> **Key Takeaway**: 4-bit quantization (`Q4_K_M`) + zero-shot prompting starts `5.7` points below the official FP16 4-shot baseline (`81.00%` vs `86.70%`). Scaling test-time compute recovers that gap completely and reaches **`90.00%`** with `majority_vote_n8` (`+9.00%` over local greedy, `+3.30%` over official FP16).
+
+### Detailed Token & Latency Breakdown (100 Problems)
+
+| Strategy | Family | Budget (N / K) | Accuracy (%) | Avg Prompt Tokens | Avg Completion Tokens | Avg Total Tokens | Avg Latency (s) | P95 Latency (s) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `greedy_n1` | greedy | N=1 | 81.00% (81/100) | 110.4 | 340.6 | 451.0 | 4.03 | 5.78 |
+| `majority_vote_n4` | majority_vote | N=4 | 84.00% (84/100) | 441.6 | 1371.3 | 1812.9 | 5.83 | 9.00 |
+| `majority_vote_n8` | majority_vote | N=8 | 90.00% (90/100) | 883.1 | 2703.5 | 3586.6 | 10.88 | 15.41 |
+| `self_verify_weighted_n4` | self_verify | N=4 | 83.00% (83/100) | 2463.8 | 2566.6 | 5030.4 | 11.35 | 15.52 |
+| `self_refine_k3` | self_refine | K=3 | 84.00% (84/100) | 1669.8 | 1324.7 | 2994.6 | 15.89 | 21.79 |
+
+### Scaling & Pareto Plots
+
+![Accuracy vs Compute Budget](docs/plots/accuracy_vs_budget.png)
+
+![Accuracy vs Completion Tokens Pareto Frontier](docs/plots/accuracy_vs_tokens.png)
+
+![TTC Strategy Comparison](docs/plots/strategy_comparison.png)
 
 ---
 

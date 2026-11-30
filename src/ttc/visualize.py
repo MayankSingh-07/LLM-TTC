@@ -176,9 +176,9 @@ def plot_accuracy_vs_budget(
                 f"{sr.accuracy_pct:.1f}%",
                 (eff_n, sr.accuracy_pct),
                 textcoords="offset points",
-                xytext=(8, -10),
+                xytext=(16, 7),
                 ha="left",
-                fontsize=8.5,
+                fontsize=8.3,
                 color=_PALETTE["self_refine"],
                 fontweight="bold",
             )
