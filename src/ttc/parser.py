@@ -29,6 +29,16 @@ _NUMBER_TOKEN_RE = re.compile(
 )
 
 
+_NUMBER_WITH_UNIT_RE = re.compile(
+    r"^([+-]?(?:\d[\d,]*(?:\.\d+)?|\.\d+|\\(?:d|t)?frac\{[^{}]+\}\{[^{}]+\}))\s+[a-zA-Z%°]+(?:\s+[a-zA-Z]+)*$"
+)
+_CHOICE_PHRASE_RE = re.compile(
+    r"(?i:final\s+answer|the\s+answer|correct\s+(?:answer|option|choice)|answer|option|choice)"
+    r"(?i:\s*(?:is|:))?\s*[\(*_\s]*([A-J])[\)*_\s]*(?:\b|[.\s\),:])"
+)
+_CHOICE_TOKEN_RE = re.compile(r"(?:^|[\s\(])([A-J])(?:[\s\).,:]|$)")
+
+
 def _extract_last_boxed(text: str) -> Optional[str]:
     """Return the content inside the last \\boxed{...} or \\fbox{...} command."""
     matches = list(_BOXED_CMD_RE.finditer(text))
@@ -50,7 +60,8 @@ def _extract_last_boxed(text: str) -> Optional[str]:
         if depth == 0:
             return text[end_idx : idx - 1].strip()
         # Unclosed brace: return up to end of line
-        return text[end_idx:].splitlines()[0].strip()
+        lines = text[end_idx:].splitlines()
+        return lines[0].strip() if lines else None
 
     # Handle unbraced form such as `\boxed 42`
     tail = text[end_idx:].strip()
@@ -177,16 +188,46 @@ def normalize_answer(raw: Optional[str]) -> Optional[str]:
     if frac is not None:
         return _fraction_to_canonical_string(frac)
 
-    # Fallback: extract last numeric/fraction token inside noisy phrases like "42 apples"
-    tokens = _NUMBER_TOKEN_RE.findall(cleaned)
-    if tokens:
-        frac = _parse_numeric_fraction(tokens[-1])
+    # Number followed by unit words (e.g., "42 apples", "-15 degrees")
+    m_unit = _NUMBER_WITH_UNIT_RE.match(cleaned)
+    if m_unit:
+        frac = _parse_numeric_fraction(m_unit.group(1))
         if frac is not None:
             return _fraction_to_canonical_string(frac)
 
-    # Non-numeric symbolic fallback
-    collapsed = re.sub(r"\s+", " ", cleaned).strip().lower()
-    return collapsed or None
+    # Non-numeric / symbolic LaTeX fallback (e.g., MATH-500 expressions)
+    symbolic = cleaned.replace("\\dfrac", "\\frac").replace("\\tfrac", "\\frac")
+    symbolic = re.sub(r"\s+", "", symbolic).lower()
+    return symbolic or None
+
+
+def extract_choice_answer(text: str, valid_letters: str = "ABCDEFGHIJ") -> Optional[str]:
+    """Extract an uppercase multiple-choice option letter (A-J) from model output."""
+    if not text or not text.strip():
+        return None
+
+    allowed = set(valid_letters.upper())
+
+    boxed = _extract_last_boxed(text)
+    if boxed is not None:
+        cleaned = _strip_latex_wrappers(boxed).strip("()[] ").upper()
+        m_lead = re.match(r"^([A-J])(?:\b|[\.\):\s]|$)", cleaned)
+        if m_lead and m_lead.group(1) in allowed:
+            return m_lead.group(1)
+
+    phrase_matches = _CHOICE_PHRASE_RE.findall(text)
+    for letter in reversed(phrase_matches):
+        up = letter.upper()
+        if up in allowed:
+            return up
+
+    token_matches = _CHOICE_TOKEN_RE.findall(text)
+    for letter in reversed(token_matches):
+        up = letter.upper()
+        if up in allowed:
+            return up
+
+    return None
 
 
 def extract_answer(text: str) -> Optional[str]:

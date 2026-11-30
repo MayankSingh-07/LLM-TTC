@@ -90,17 +90,19 @@ ttc run \
   --budgets 4
 ```
 
-### 4. Run the Full 100-Problem GSM8K Benchmark
+### 4. Run 100-Problem Benchmarks (`gsm8k`, `math500`, `mmlu_pro`, `mmlu`)
 
 ```bash
-ttc run \
-  --base-url http://localhost:8080/v1 \
-  --model Qwen2.5-3B-Instruct \
-  --num-problems 100 \
-  --max-concurrency 2
+# GSM8K (default)
+ttc run --base-url http://localhost:8080/v1 --model Qwen2.5-3B-Instruct --num-problems 100 --max-concurrency 4
+
+# General & Competition Benchmarks
+ttc run --benchmark math500 --num-problems 100 --max-tokens 1536 --max-concurrency 4 --strategies greedy,majority_vote --budgets 4,8
+ttc run --benchmark mmlu_pro --num-problems 100 --max-concurrency 4 --strategies greedy,majority_vote --budgets 4,8
+ttc run --benchmark mmlu --num-problems 100 --max-concurrency 4 --strategies greedy,majority_vote --budgets 4,8
 ```
 
-If interrupted, re-running the exact command resumes from the flushed `results/*.jsonl` checkpoints automatically (pass `--no-resume` to start fresh).
+If interrupted, re-running the exact command resumes from the flushed `results/` JSONL checkpoints automatically (pass `--no-resume` to start fresh).
 
 ### 5. Generate Plots & Markdown Summary
 
@@ -129,32 +131,53 @@ ttc demo "A train travels 60 miles per hour for 2.5 hours, then 80 miles per hou
 
 ## Benchmark Results: Official Baseline vs. Local TTC Scaling
 
-Evaluated on the **GSM8K test split** (`openai/gsm8k`, `num_problems=100`, `seed=42`) using **`Qwen2.5-3B-Instruct` (`Q4_K_M`, 2.10 GB GGUF)** served locally via `llama-server` (`-ngl 99 -fa on -np 4 -c 16384`) on an NVIDIA RTX 4050 (6 GB VRAM), compared against the official published `Qwen2.5-3B-Instruct` FP16 score ([Qwen2.5 Blog](https://qwenlm.github.io/blog/qwen2.5/)).
+Evaluated on **4 standard benchmarks** (`100` deterministic test problems each, `seed=42`) using **`Qwen2.5-3B-Instruct` (`Q4_K_M`, 2.10 GB GGUF)** served locally via `llama-server` (`-ngl 99 -fa on -np 4 -c 16384`) on an NVIDIA RTX 4050 (6 GB VRAM), compared against the official published FP16 scores ([Qwen2.5 Blog](https://qwenlm.github.io/blog/qwen2.5/)).
 
-### Official vs. TTC Comparison
+### Cross-Benchmark Comparison (Official FP16 vs. Local Q4_K_M + TTC)
 
-| Model / Configuration | Eval Protocol | Problems | Accuracy (%) | Delta vs. Local Greedy | Delta vs. Official FP16 |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| **Official `Qwen2.5-3B-Instruct` (FP16)** | 4-shot CoT (published) | 1,319 | **86.70%** | — | baseline |
-| Local `Q4_K_M` — `greedy_n1` | Zero-shot CoT, N=1 | 100 | 81.00% (81/100) | baseline | -5.70% |
-| Local `Q4_K_M` — `self_verify_weighted_n4` | Zero-shot CoT, N=4 + verify | 100 | 83.00% (83/100) | +2.00% | -3.70% |
-| Local `Q4_K_M` — `majority_vote_n4` | Zero-shot CoT, N=4 | 100 | 84.00% (84/100) | +3.00% | -2.70% |
-| Local `Q4_K_M` — `self_refine_k3` | Zero-shot CoT, K=3 rounds | 100 | 84.00% (84/100) | +3.00% | -2.70% |
-| **Local `Q4_K_M` — `majority_vote_n8`** | Zero-shot CoT, N=8 | 100 | **90.00%** (90/100) | **+9.00%** | **+3.30%** |
+| Benchmark | Domain / Format | Official FP16 | Local `Q4_K_M` Greedy (N=1) | Local `Q4_K_M` + TTC (MV N=4) | Local `Q4_K_M` + TTC (MV N=8) | Best TTC Gain vs. Greedy | Best TTC vs. Official FP16 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **GSM8K** | Grade-school math CoT | 86.70% | 81.00% | 84.00% | **90.00%** | **+9.00%** | **+3.30%** |
+| **MATH-500** | Competition math (Symbolic/LaTeX) | **65.90%** | 51.00% | **60.00%** | 59.00% | **+9.00%** | -5.90% |
+| **MMLU-Pro** | 10-choice multi-domain reasoning | 43.70% | 35.00% | **47.00%** | 44.00% | **+12.00%** | **+3.30%** |
+| **MMLU** | 4-choice 57-subject general knowledge | 65.60%* | 62.00% | **67.00%** | 66.00% | **+5.00%** | **+1.40%** |
 
-> **Key Takeaway**: 4-bit quantization (`Q4_K_M`) + zero-shot prompting starts `5.7` points below the official FP16 4-shot baseline (`81.00%` vs `86.70%`). Scaling test-time compute recovers that gap completely and reaches **`90.00%`** with `majority_vote_n8` (`+9.00%` over local greedy, `+3.30%` over official FP16).
+*\*Official MMLU reference shown is `Qwen2.5-3B` (65.60%; `Qwen2.5-3B-Instruct` `MMLU-redux` is 64.40%).*
 
-### Detailed Token & Latency Breakdown (100 Problems)
+![Official FP16 vs Local Q4_K_M + TTC Across Benchmarks](docs/plots/multi_benchmark_comparison.png)
+
+> **Key Takeaways**:
+> 1. **Consistent Gains Across All Domains**: TTC improves accuracy on every single benchmark (**+5.0% to +12.0%** over Greedy `N=1` on the exact same `Q4_K_M` model).
+> 2. **Beating Official FP16 with a 4-Bit Local Model**: On **GSM8K (`90.0%` vs `86.7%`)**, **MMLU-Pro (`47.0%` vs `43.7%`)**, and **MMLU (`67.0%` vs `65.6%`)**, test-time scaling pushes the quantized 3B model *above* the unquantized FP16 baseline.
+> 3. **Where Harder Benchmarks Saturate**: On **MATH-500**, TTC yields a strong `+9.0%` jump (`51.0% -> 60.0%`) before plateauing below `65.9%`, because Level 4–5 competition math errors are more strongly correlated across rollouts without an external symbolic/Python verifier.
+
+### Detailed Token & Latency Breakdown (100 Problems per Benchmark)
+
+#### 1. GSM8K (All 4 TTC Strategy Families)
 
 | Strategy | Family | Budget (N / K) | Accuracy (%) | Avg Prompt Tokens | Avg Completion Tokens | Avg Total Tokens | Avg Latency (s) | P95 Latency (s) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `greedy_n1` | greedy | N=1 | 81.00% (81/100) | 110.4 | 340.6 | 451.0 | 4.03 | 5.78 |
 | `majority_vote_n4` | majority_vote | N=4 | 84.00% (84/100) | 441.6 | 1371.3 | 1812.9 | 5.83 | 9.00 |
-| `majority_vote_n8` | majority_vote | N=8 | 90.00% (90/100) | 883.1 | 2703.5 | 3586.6 | 10.88 | 15.41 |
+| `majority_vote_n8` | majority_vote | N=8 | **90.00%** (90/100) | 883.1 | 2703.5 | 3586.6 | 10.88 | 15.41 |
 | `self_verify_weighted_n4` | self_verify | N=4 | 83.00% (83/100) | 2463.8 | 2566.6 | 5030.4 | 11.35 | 15.52 |
 | `self_refine_k3` | self_refine | K=3 | 84.00% (84/100) | 1669.8 | 1324.7 | 2994.6 | 15.89 | 21.79 |
 
-### Scaling & Pareto Plots
+#### 2. MATH-500, MMLU-Pro, and MMLU
+
+| Benchmark | Strategy | Accuracy (%) | Avg Prompt Tokens | Avg Completion Tokens | Avg Total Tokens | Avg Latency (s) | P95 Latency (s) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **MATH-500** | `greedy_n1` | 51.00% (51/100) | 121.7 | 705.0 | 826.6 | 8.45 | 18.52 |
+| **MATH-500** | `majority_vote_n4` | **60.00%** (60/100) | 486.7 | 2769.5 | 3256.2 | 12.90 | 22.45 |
+| **MATH-500** | `majority_vote_n8` | 59.00% (59/100) | 973.4 | 5464.3 | 6437.7 | 23.71 | 42.53 |
+| **MMLU-Pro** | `greedy_n1` | 35.00% (35/100) | 232.4 | 526.6 | 759.0 | 6.33 | 12.34 |
+| **MMLU-Pro** | `majority_vote_n4` | **47.00%** (47/100) | 929.8 | 2090.6 | 3020.4 | 9.49 | 15.67 |
+| **MMLU-Pro** | `majority_vote_n8` | 44.00% (44/100) | 1859.6 | 4155.7 | 6015.3 | 17.78 | 31.92 |
+| **MMLU** | `greedy_n1` | 62.00% (62/100) | 174.9 | 327.4 | 502.4 | 3.91 | 6.02 |
+| **MMLU** | `majority_vote_n4` | **67.00%** (67/100) | 699.6 | 1362.8 | 2062.5 | 6.05 | 8.50 |
+| **MMLU** | `majority_vote_n8` | 66.00% (66/100) | 1399.3 | 2742.9 | 4142.1 | 11.45 | 16.13 |
+
+### GSM8K Scaling & Pareto Plots
 
 ![Accuracy vs Compute Budget](docs/plots/accuracy_vs_budget.png)
 

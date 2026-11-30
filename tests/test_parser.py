@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ttc.parser import answers_match, extract_answer, normalize_answer
+from ttc.parser import answers_match, extract_answer, extract_choice_answer, normalize_answer
 
 
 class TestNormalizeAnswer:
@@ -84,6 +84,8 @@ class TestExtractAnswer:
     def test_no_answer_returns_none(self) -> None:
         assert extract_answer("") is None
         assert extract_answer("I cannot solve this problem without more info.") is None
+        assert extract_answer(r"Truncated output ending with \boxed{") is None
+        assert extract_choice_answer(r"Truncated choice \boxed{") is None
 
 
 class TestAnswersMatch:
@@ -102,3 +104,18 @@ class TestAnswersMatch:
     )
     def test_equivalence(self, pred: str | None, gold: str | None, expected: bool) -> None:
         assert answers_match(pred, gold) is expected
+
+
+class TestSymbolicAndMCQ:
+    def test_symbolic_math_expressions(self) -> None:
+        assert normalize_answer(r"2\sqrt{3}") == r"2\sqrt{3}"
+        assert normalize_answer(r"\left( 3, \frac{\pi}{2} \right)") == r"(3,\frac{\pi}{2})"
+        assert extract_answer(r"Therefore the point is \boxed{(3, \dfrac{\pi}{2})}.") == r"(3,\frac{\pi}{2})"
+        assert answers_match(r"\left( 3, \frac{\pi}{2} \right)", r"(3, \dfrac{\pi}{2})")
+
+    def test_extract_choice_answer(self) -> None:
+        assert extract_choice_answer(r"Reasoning... \boxed{D}") == "D"
+        assert extract_choice_answer(r"Option \boxed{(G)} is right.") == "G"
+        assert extract_choice_answer("The correct answer is **C**.") == "C"
+        assert extract_choice_answer("The answer is a positive integer, so I choose B.") == "B"
+        assert extract_choice_answer("No valid option mentioned.") is None

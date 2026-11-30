@@ -9,11 +9,19 @@ from typing import Literal, Optional
 
 StrategyType = Literal["greedy", "majority_vote", "self_verify", "self_refine"]
 VerifyMode = Literal["best_of_n", "weighted"]
+BenchmarkName = Literal["gsm8k", "math500", "mmlu_pro", "mmlu"]
+TaskType = Literal["math", "mcq"]
 
 DEFAULT_MATH_SYSTEM_PROMPT = (
     "You are a careful mathematical reasoning assistant. "
     "Solve the problem step by step, showing every intermediate calculation clearly. "
     "At the very end, put your final numerical answer inside \\boxed{}."
+)
+
+DEFAULT_MCQ_SYSTEM_PROMPT = (
+    "You are a knowledgeable reasoning assistant. "
+    "Analyze the problem step by step, eliminate incorrect choices, and at the very end "
+    "put ONLY the single final option letter (e.g., A, B, C, ...) inside \\boxed{}."
 )
 
 
@@ -89,6 +97,7 @@ class BenchmarkConfig:
     endpoint: EndpointConfig = field(default_factory=EndpointConfig)
     model: ModelConfig = field(default_factory=ModelConfig)
     strategies: list[StrategyConfig] = field(default_factory=list)
+    benchmark: BenchmarkName = "gsm8k"
     num_problems: int = 100
     seed: int = 42
     output_dir: Path = Path("results")

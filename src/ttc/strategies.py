@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from ttc.client import GenerationResult, LLMClient
-from ttc.config import DEFAULT_MATH_SYSTEM_PROMPT, StrategyConfig
-from ttc.parser import extract_answer
+from ttc.config import DEFAULT_MATH_SYSTEM_PROMPT, StrategyConfig, TaskType
+from ttc.parser import extract_answer, extract_choice_answer
 
 _VERIFY_SCORE_PATTERNS = [
     re.compile(r"score\s*[:=]\s*(\d+(?:\.\d+)?)\s*(?:/\s*10)?", re.IGNORECASE),
@@ -145,11 +145,18 @@ def _aggregate_usage(results: list[GenerationResult]) -> tuple[int, int, int]:
     return prompt_tokens, completion_tokens, total_tokens
 
 
+def _extract_for_task(text: str, task_type: TaskType = "math") -> Optional[str]:
+    if task_type == "mcq":
+        return extract_choice_answer(text)
+    return extract_answer(text)
+
+
 async def run_greedy(
     client: LLMClient,
     question: str,
     config: StrategyConfig,
     system_prompt: str = DEFAULT_MATH_SYSTEM_PROMPT,
+    task_type: TaskType = "math",
 ) -> StrategyResult:
     """Greedy baseline: N=1, temperature=0.0."""
     t0 = time.perf_counter()
@@ -160,7 +167,7 @@ async def run_greedy(
         top_p=1.0,
     )
     latency = time.perf_counter() - t0
-    ans = extract_answer(gen.text)
+    ans = _extract_for_task(gen.text, task_type)
 
     return StrategyResult(
         strategy=config.label,
@@ -190,6 +197,7 @@ async def run_majority_vote(
     question: str,
     config: StrategyConfig,
     system_prompt: str = DEFAULT_MATH_SYSTEM_PROMPT,
+    task_type: TaskType = "math",
 ) -> StrategyResult:
     """Parallel Self-Consistency: sample N chains and take majority vote."""
     t0 = time.perf_counter()
@@ -208,7 +216,7 @@ async def run_majority_vote(
     trajectories: list[dict[str, Any]] = []
     answers: list[Optional[str]] = []
     for idx, gen in enumerate(generations):
-        ans = extract_answer(gen.text)
+        ans = _extract_for_task(gen.text, task_type)
         answers.append(ans)
         trajectories.append(
             {
@@ -247,6 +255,7 @@ async def run_self_verify(
     question: str,
     config: StrategyConfig,
     system_prompt: str = DEFAULT_MATH_SYSTEM_PROMPT,
+    task_type: TaskType = "math",
 ) -> StrategyResult:
     """Verifier-Guided Best-of-N or Weighted Majority Voting."""
     t0 = time.perf_counter()
@@ -260,7 +269,7 @@ async def run_self_verify(
         for _ in range(config.n)
     ]
     solve_gens = list(await asyncio.gather(*solve_tasks))
-    candidate_answers = [extract_answer(gen.text) for gen in solve_gens]
+    candidate_answers = [_extract_for_task(gen.text, task_type) for gen in solve_gens]
 
     # Verify each candidate that yielded a parseable answer
     verify_indices = [i for i, ans in enumerate(candidate_answers) if ans is not None]
@@ -366,6 +375,7 @@ async def run_self_refine(
     question: str,
     config: StrategyConfig,
     system_prompt: str = DEFAULT_MATH_SYSTEM_PROMPT,
+    task_type: TaskType = "math",
 ) -> StrategyResult:
     """Sequential Scaling: initial solution followed by K critique-and-revise rounds."""
     t0 = time.perf_counter()
@@ -381,7 +391,7 @@ async def run_self_refine(
     )
     all_gens.append(initial_gen)
     current_text = initial_gen.text
-    current_answer = extract_answer(current_text)
+    current_answer = _extract_for_task(current_text, task_type)
     round_answers.append(current_answer)
     trajectories.append(
         {
@@ -409,7 +419,7 @@ async def run_self_refine(
             top_p=config.top_p,
         )
         all_gens.append(refine_gen)
-        revised_answer = extract_answer(refine_gen.text)
+        revised_answer = _extract_for_task(refine_gen.text, task_type)
         round_answers.append(revised_answer)
         trajectories.append(
             {
@@ -450,14 +460,15 @@ async def execute_strategy(
     question: str,
     config: StrategyConfig,
     system_prompt: str = DEFAULT_MATH_SYSTEM_PROMPT,
+    task_type: TaskType = "math",
 ) -> StrategyResult:
     """Dispatch a StrategyConfig to its corresponding TTC implementation."""
     if config.name == "greedy":
-        return await run_greedy(client, question, config, system_prompt)
+        return await run_greedy(client, question, config, system_prompt, task_type=task_type)
     if config.name == "majority_vote":
-        return await run_majority_vote(client, question, config, system_prompt)
+        return await run_majority_vote(client, question, config, system_prompt, task_type=task_type)
     if config.name == "self_verify":
-        return await run_self_verify(client, question, config, system_prompt)
+        return await run_self_verify(client, question, config, system_prompt, task_type=task_type)
     if config.name == "self_refine":
-        return await run_self_refine(client, question, config, system_prompt)
+        return await run_self_refine(client, question, config, system_prompt, task_type=task_type)
     raise ValueError(f"Unsupported TTC strategy: {config.name!r}")

@@ -355,6 +355,74 @@ def plot_strategy_comparison(
     return output_path
 
 
+def plot_multi_benchmark_comparison(
+    rows: list[dict[str, float | str]],
+    output_path: Path,
+) -> Path:
+    """Plot grouped bar chart comparing Official FP16, Local Greedy, and TTC across benchmarks.
+
+    Each item in `rows` should contain:
+      - `benchmark`: display name (e.g. "GSM8K", "MATH-500", "MMLU-Pro", "MMLU")
+      - `official`: official published FP16 accuracy (%)
+      - `greedy`: local Q4_K_M greedy (N=1) accuracy (%)
+      - `ttc_n4`: local Q4_K_M majority_vote_n4 accuracy (%)
+      - `ttc_n8`: local Q4_K_M majority_vote_n8 accuracy (%)
+    """
+    _configure_style()
+    fig, ax = plt.subplots(figsize=(10.2, 5.2), dpi=300)
+
+    benchmarks = [str(r["benchmark"]) for r in rows]
+    official = [float(r["official"]) for r in rows]
+    greedy = [float(r["greedy"]) for r in rows]
+    ttc_n4 = [float(r["ttc_n4"]) for r in rows]
+    ttc_n8 = [float(r["ttc_n8"]) for r in rows]
+
+    x = np.arange(len(benchmarks))
+    width = 0.19
+
+    series = [
+        ("Official FP16 (Published)", official, "#6B7280", -1.5 * width),
+        ("Local Q4_K_M Greedy (N=1)", greedy, "#9CA3AF", -0.5 * width),
+        ("Local Q4_K_M + TTC (MV N=4)", ttc_n4, "#2563EB", 0.5 * width),
+        ("Local Q4_K_M + TTC (MV N=8)", ttc_n8, "#059669", 1.5 * width),
+    ]
+
+    for label, vals, color, offset in series:
+        bars = ax.bar(
+            x + offset,
+            vals,
+            width=width,
+            label=label,
+            color=color,
+            edgecolor="#1F2937",
+            linewidth=0.55,
+        )
+        for bar, val in zip(bars, vals):
+            ax.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                bar.get_height() + 1.0,
+                f"{val:.1f}%",
+                ha="center",
+                va="bottom",
+                fontsize=7.6,
+                fontweight="bold",
+                color="#111827",
+            )
+
+    ax.set_xticks(x)
+    ax.set_xticklabels(benchmarks, fontsize=10.5, fontweight="bold")
+    ax.set_ylabel("Accuracy (%)")
+    ax.set_ylim(0, 106)
+    ax.set_title("Qwen2.5-3B-Instruct: Official FP16 vs. Local Q4_K_M + TTC Across Benchmarks")
+    ax.legend(loc="upper right", fontsize=8.8, ncol=2)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=300)
+    plt.close(fig)
+    return output_path
+
+
 def write_summary_markdown(
     summaries: list[StrategySummary],
     output_path: Path,

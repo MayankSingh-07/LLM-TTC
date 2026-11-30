@@ -22,8 +22,13 @@ from rich.progress import (
 )
 
 from ttc.client import AsyncTTCClient, LLMClient
-from ttc.config import BenchmarkConfig, StrategyConfig
-from ttc.dataset import MathProblem, load_gsm8k_test
+from ttc.config import (
+    DEFAULT_MATH_SYSTEM_PROMPT,
+    DEFAULT_MCQ_SYSTEM_PROMPT,
+    BenchmarkConfig,
+    StrategyConfig,
+)
+from ttc.dataset import MathProblem, load_benchmark_dataset
 from ttc.parser import answers_match
 from ttc.strategies import execute_strategy
 
@@ -183,8 +188,15 @@ async def run_strategy_benchmark(
                 question=problem.question,
                 config=strategy_config,
                 system_prompt=system_prompt,
+                task_type=problem.task_type,
             )
-            is_correct = answers_match(res.predicted_answer, problem.ground_truth)
+            if problem.task_type == "mcq":
+                is_correct = (
+                    res.predicted_answer is not None
+                    and res.predicted_answer.strip().upper() == problem.ground_truth.strip().upper()
+                )
+            else:
+                is_correct = answers_match(res.predicted_answer, problem.ground_truth)
             if is_correct:
                 correct_so_far += 1
             done_so_far += 1
@@ -228,17 +240,22 @@ async def run_benchmark(
     resume: bool = True,
     console: Optional[Console] = None,
 ) -> list[StrategySummary]:
-    """Run all configured TTC strategies on GSM8K and return summary metrics."""
+    """Run all configured TTC strategies on the selected benchmark and return summaries."""
     active_console = console or Console()
     active_console.print(
-        f"[bold]Loading GSM8K test split[/bold] "
+        f"[bold]Loading {config.benchmark.upper()} test split[/bold] "
         f"(num_problems={config.num_problems}, seed={config.seed})..."
     )
-    problems = load_gsm8k_test(
+    problems = load_benchmark_dataset(
+        benchmark=config.benchmark,
         num_problems=config.num_problems,
         seed=config.seed,
         cache_dir=config.dataset_cache_dir,
     )
+
+    system_prompt = config.model.system_prompt
+    if problems and problems[0].task_type == "mcq" and system_prompt == DEFAULT_MATH_SYSTEM_PROMPT:
+        system_prompt = DEFAULT_MCQ_SYSTEM_PROMPT
 
     summaries: list[StrategySummary] = []
     async with AsyncTTCClient(config.endpoint, config.model) as client:
@@ -248,7 +265,7 @@ async def run_benchmark(
                 problems=problems,
                 strategy_config=strategy_cfg,
                 output_dir=config.output_dir,
-                system_prompt=config.model.system_prompt,
+                system_prompt=system_prompt,
                 resume=resume,
                 console=active_console,
             )

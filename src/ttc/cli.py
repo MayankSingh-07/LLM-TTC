@@ -15,6 +15,7 @@ from rich.table import Table
 from ttc.client import AsyncTTCClient
 from ttc.config import (
     BenchmarkConfig,
+    BenchmarkName,
     EndpointConfig,
     ModelConfig,
     StrategyConfig,
@@ -118,8 +119,14 @@ def run(
     model: Optional[str] = typer.Option(
         None, "--model", envvar="TTC_MODEL", help="Model name served by endpoint."
     ),
+    benchmark: BenchmarkName = typer.Option(
+        "gsm8k",
+        "--benchmark",
+        "-b",
+        help="Benchmark dataset: gsm8k, math500, mmlu_pro, or mmlu.",
+    ),
     num_problems: int = typer.Option(
-        100, "--num-problems", "-n", min=1, help="Number of GSM8K test problems."
+        100, "--num-problems", "-n", min=1, help="Number of benchmark test problems."
     ),
     seed: int = typer.Option(42, "--seed", help="Deterministic sampling seed."),
     max_concurrency: int = typer.Option(
@@ -144,8 +151,11 @@ def run(
     verify_mode: VerifyMode = typer.Option(
         "weighted", "--verify-mode", help="Verification aggregation: weighted or best_of_n."
     ),
-    output_dir: Path = typer.Option(
-        Path("results"), "--output-dir", "-o", help="Directory for JSONL checkpoints and plots."
+    output_dir: Optional[Path] = typer.Option(
+        None,
+        "--output-dir",
+        "-o",
+        help="Directory for JSONL checkpoints and plots (defaults to results/ for gsm8k or results/<benchmark>/).",
     ),
     resume: bool = typer.Option(
         True, "--resume/--no-resume", help="Resume from existing JSONL checkpoints."
@@ -154,7 +164,7 @@ def run(
         True, "--plot/--no-plot", help="Generate matplotlib plots and summary.md after run."
     ),
 ) -> None:
-    """Run the GSM8K Test-Time Compute benchmark sweep."""
+    """Run the Test-Time Compute benchmark sweep."""
     endpoint = EndpointConfig(max_concurrency=max_concurrency)
     if base_url:
         endpoint.base_url = base_url
@@ -165,20 +175,26 @@ def run(
     if model:
         model_cfg.model = model
 
+    resolved_output_dir = output_dir or (
+        Path("results") if benchmark == "gsm8k" else Path("results") / benchmark
+    )
+
     strategy_configs = _parse_strategy_list(strategies, budgets, k_rounds, verify_mode)
     bench_cfg = BenchmarkConfig(
         endpoint=endpoint,
         model=model_cfg,
         strategies=strategy_configs,
+        benchmark=benchmark,
         num_problems=num_problems,
         seed=seed,
-        output_dir=output_dir,
+        output_dir=resolved_output_dir,
     )
 
     console.print(
         Panel.fit(
             f"[bold]Endpoint:[/bold] {endpoint.base_url}\n"
             f"[bold]Model:[/bold] {model_cfg.model}\n"
+            f"[bold]Benchmark:[/bold] {benchmark.upper()} | "
             f"[bold]Problems:[/bold] {num_problems} (seed={seed}) | "
             f"[bold]Max Concurrency:[/bold] {max_concurrency}\n"
             f"[bold]Strategies:[/bold] {', '.join(s.label for s in strategy_configs)}",
@@ -191,8 +207,10 @@ def run(
     _print_summary_table(summaries)
 
     if generate_plots and summaries:
-        plot_paths, summary_path = generate_all_reports(output_dir, summaries=summaries)
-        console.print(f"[green]✓[/green] Generated {summary_path} and {len(plot_paths)} plots in {output_dir / 'plots'}")
+        plot_paths, summary_path = generate_all_reports(resolved_output_dir, summaries=summaries)
+        console.print(
+            f"[green]✓[/green] Generated {summary_path} and {len(plot_paths)} plots in {resolved_output_dir / 'plots'}"
+        )
 
 
 @app.command()
