@@ -50,7 +50,6 @@ class StrategySummary:
     avg_total_tokens: float
     avg_latency_sec: float
     p50_latency_sec: float
-    p95_latency_sec: float
 
 
 def _load_existing_checkpoint(jsonl_path: Path) -> list[dict[str, Any]]:
@@ -115,7 +114,6 @@ def summarize_records(records: list[dict[str, Any]]) -> StrategySummary:
         avg_total_tokens=float(np.mean(total_tokens)),
         avg_latency_sec=float(np.mean(latencies)),
         p50_latency_sec=float(np.percentile(latencies, 50)),
-        p95_latency_sec=float(np.percentile(latencies, 95)),
     )
 
 

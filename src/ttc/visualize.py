@@ -442,8 +442,8 @@ def write_summary_markdown(
     lines = [
         "# Test-Time Compute (TTC) Benchmark Summary",
         "",
-        "| Strategy | Family | Budget (N / K) | Problems | Correct | Accuracy (%) | Avg Prompt Tokens | Avg Completion Tokens | Avg Total Tokens | Avg Latency (s) | P95 Latency (s) |",
-        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| Strategy | Family | Budget (N / K) | Problems | Correct | Accuracy (%) | Avg Prompt Tokens | Avg Completion Tokens | Avg Total Tokens | Avg Latency (s) |",
+        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for s in ordered:
         budget = f"K={s.k_rounds}" if s.strategy_name == "self_refine" else f"N={s.n}"
@@ -451,7 +451,7 @@ def write_summary_markdown(
             f"| `{s.strategy}` | {s.strategy_name} | {budget} | "
             f"{s.num_problems} | {s.num_correct} | {s.accuracy_pct:.2f}% | "
             f"{s.avg_prompt_tokens:.1f} | {s.avg_completion_tokens:.1f} | "
-            f"{s.avg_total_tokens:.1f} | {s.avg_latency_sec:.2f} | {s.p95_latency_sec:.2f} |"
+            f"{s.avg_total_tokens:.1f} | {s.avg_latency_sec:.2f} |"
         )
     lines.append("")
 

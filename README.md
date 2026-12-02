@@ -159,27 +159,27 @@ Tested on **100 problems per benchmark** (`seed=42`) using **`Qwen2.5-3B-Instruc
 
 #### GSM8K (All 4 Strategies)
 
-| Strategy | Budget | Accuracy | Avg Prompt Tokens | Avg Completion Tokens | Avg Total Tokens | Avg Latency | P95 Latency |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `greedy_n1` | N=1 | 81.00% (81/100) | 110.4 | 340.6 | 451.0 | 4.03s | 5.78s |
-| `majority_vote_n4` | N=4 | 84.00% (84/100) | 441.6 | 1371.3 | 1812.9 | 5.83s | 9.00s |
-| `majority_vote_n8` | N=8 | **90.00%** (90/100) | 883.1 | 2703.5 | 3586.6 | 10.88s | 15.41s |
-| `self_verify_weighted_n4` | N=4 | 83.00% (83/100) | 2463.8 | 2566.6 | 5030.4 | 11.35s | 15.52s |
-| `self_refine_k3` | K=3 | 84.00% (84/100) | 1669.8 | 1324.7 | 2994.6 | 15.89s | 21.79s |
+| Strategy | Budget | Accuracy | Avg Prompt Tokens | Avg Completion Tokens | Avg Total Tokens | Avg Latency |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `greedy_n1` | N=1 | 81.00% (81/100) | 110.4 | 340.6 | 451.0 | 4.03s |
+| `majority_vote_n4` | N=4 | 84.00% (84/100) | 441.6 | 1371.3 | 1812.9 | 5.83s |
+| `majority_vote_n8` | N=8 | **90.00%** (90/100) | 883.1 | 2703.5 | 3586.6 | 10.88s |
+| `self_verify_weighted_n4` | N=4 | 83.00% (83/100) | 2463.8 | 2566.6 | 5030.4 | 11.35s |
+| `self_refine_k3` | K=3 | 84.00% (84/100) | 1669.8 | 1324.7 | 2994.6 | 15.89s |
 
 #### MATH-500, MMLU-Pro, and MMLU
 
-| Benchmark | Strategy | Accuracy | Avg Prompt Tokens | Avg Completion Tokens | Avg Total Tokens | Avg Latency | P95 Latency |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **MATH-500** | `greedy_n1` | 51.00% (51/100) | 121.7 | 705.0 | 826.6 | 8.45s | 18.52s |
-| **MATH-500** | `majority_vote_n4` | **60.00%** (60/100) | 486.7 | 2769.5 | 3256.2 | 12.90s | 22.45s |
-| **MATH-500** | `majority_vote_n8` | 59.00% (59/100) | 973.4 | 5464.3 | 6437.7 | 23.71s | 42.53s |
-| **MMLU-Pro** | `greedy_n1` | 35.00% (35/100) | 232.4 | 526.6 | 759.0 | 6.33s | 12.34s |
-| **MMLU-Pro** | `majority_vote_n4` | **47.00%** (47/100) | 929.8 | 2090.6 | 3020.4 | 9.49s | 15.67s |
-| **MMLU-Pro** | `majority_vote_n8` | 44.00% (44/100) | 1859.6 | 4155.7 | 6015.3 | 17.78s | 31.92s |
-| **MMLU** | `greedy_n1` | 62.00% (62/100) | 174.9 | 327.4 | 502.4 | 3.91s | 6.02s |
-| **MMLU** | `majority_vote_n4` | **67.00%** (67/100) | 699.6 | 1362.8 | 2062.5 | 6.05s | 8.50s |
-| **MMLU** | `majority_vote_n8` | 66.00% (66/100) | 1399.3 | 2742.9 | 4142.1 | 11.45s | 16.13s |
+| Benchmark | Strategy | Accuracy | Avg Prompt Tokens | Avg Completion Tokens | Avg Total Tokens | Avg Latency |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **MATH-500** | `greedy_n1` | 51.00% (51/100) | 121.7 | 705.0 | 826.6 | 8.45s |
+| **MATH-500** | `majority_vote_n4` | **60.00%** (60/100) | 486.7 | 2769.5 | 3256.2 | 12.90s |
+| **MATH-500** | `majority_vote_n8` | 59.00% (59/100) | 973.4 | 5464.3 | 6437.7 | 23.71s |
+| **MMLU-Pro** | `greedy_n1` | 35.00% (35/100) | 232.4 | 526.6 | 759.0 | 6.33s |
+| **MMLU-Pro** | `majority_vote_n4` | **47.00%** (47/100) | 929.8 | 2090.6 | 3020.4 | 9.49s |
+| **MMLU-Pro** | `majority_vote_n8` | 44.00% (44/100) | 1859.6 | 4155.7 | 6015.3 | 17.78s |
+| **MMLU** | `greedy_n1` | 62.00% (62/100) | 174.9 | 327.4 | 502.4 | 3.91s |
+| **MMLU** | `majority_vote_n4` | **67.00%** (67/100) | 699.6 | 1362.8 | 2062.5 | 6.05s |
+| **MMLU** | `majority_vote_n8` | 66.00% (66/100) | 1399.3 | 2742.9 | 4142.1 | 11.45s |
 
 ---
 
