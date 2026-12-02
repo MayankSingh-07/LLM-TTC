@@ -9,21 +9,32 @@ from typing import Optional
 import typer
 from rich.columns import Columns
 from rich.console import Console
+from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.table import Table
 
 from ttc.client import AsyncTTCClient
 from ttc.config import (
+    DEFAULT_MATH_SYSTEM_PROMPT,
+    DEFAULT_MCQ_SYSTEM_PROMPT,
     BenchmarkConfig,
     BenchmarkName,
     EndpointConfig,
     ModelConfig,
     StrategyConfig,
+    TaskType,
     VerifyMode,
     default_benchmark_strategies,
 )
 from ttc.runner import StrategySummary, run_benchmark
-from ttc.strategies import StrategyResult, run_greedy, run_majority_vote, run_self_verify
+from ttc.strategies import (
+    StrategyResult,
+    execute_strategy,
+    run_greedy,
+    run_majority_vote,
+    run_self_verify,
+    select_best_trajectory,
+)
 from ttc.visualize import generate_all_reports
 
 app = typer.Typer(
@@ -376,3 +387,182 @@ def demo(
         ),
     ]
     console.print(Columns(panels, equal=True, expand=True))
+
+
+def _resolve_solve_strategy(
+    strategy: str,
+    n: int,
+    k_rounds: int,
+    verify_mode: VerifyMode,
+    temperature: Optional[float],
+    top_p: Optional[float],
+) -> StrategyConfig:
+    """Resolve user-friendly strategy names (including best_of_n/weighted_vote) to StrategyConfig."""
+    key = strategy.strip().lower().replace("-", "_")
+    if key == "greedy":
+        return StrategyConfig(
+            name="greedy",
+            n=1,
+            temperature=0.0 if temperature is None else temperature,
+            top_p=1.0 if top_p is None else top_p,
+        )
+    if key in {"majority_vote", "majority", "mv"}:
+        return StrategyConfig(
+            name="majority_vote",
+            n=n,
+            temperature=0.7 if temperature is None else temperature,
+            top_p=0.9 if top_p is None else top_p,
+        )
+    if key in {"best_of_n", "bon"}:
+        return StrategyConfig(
+            name="self_verify",
+            n=n,
+            temperature=0.7 if temperature is None else temperature,
+            top_p=0.9 if top_p is None else top_p,
+            verify_mode="best_of_n",
+        )
+    if key in {"weighted_vote", "weighted", "self_verify"}:
+        resolved_mode: VerifyMode = "weighted" if key in {"weighted_vote", "weighted"} else verify_mode
+        return StrategyConfig(
+            name="self_verify",
+            n=n,
+            temperature=0.7 if temperature is None else temperature,
+            top_p=0.9 if top_p is None else top_p,
+            verify_mode=resolved_mode,
+        )
+    if key in {"self_refine", "refine"}:
+        return StrategyConfig(
+            name="self_refine",
+            n=1,
+            k_rounds=k_rounds,
+            temperature=0.0 if temperature is None else temperature,
+            top_p=1.0 if top_p is None else top_p,
+        )
+    raise typer.BadParameter(
+        f"Unknown strategy {strategy!r}. Choose from: greedy, majority_vote, best_of_n, weighted_vote, self_verify, self_refine."
+    )
+
+
+@app.command()
+def solve(
+    problem: str = typer.Argument(..., help="Prompt or problem to solve using TTC."),
+    strategy: str = typer.Option(
+        "majority_vote",
+        "--strategy",
+        "-s",
+        help="Strategy: greedy, majority_vote, best_of_n, weighted_vote, self_verify, or self_refine.",
+    ),
+    n: int = typer.Option(
+        8, "--n", min=1, help="Sample budget N for majority_vote, best_of_n, and self_verify."
+    ),
+    k_rounds: int = typer.Option(
+        3, "--k-rounds", "-k", min=1, help="Critique-and-revise rounds K for self_refine."
+    ),
+    verify_mode: VerifyMode = typer.Option(
+        "weighted",
+        "--verify-mode",
+        help="Aggregation mode when --strategy self_verify is used: weighted or best_of_n.",
+    ),
+    temperature: Optional[float] = typer.Option(
+        None, "--temperature", "-t", help="Override sampling temperature."
+    ),
+    top_p: Optional[float] = typer.Option(
+        None, "--top-p", help="Override nucleus sampling top_p."
+    ),
+    task_type: TaskType = typer.Option(
+        "math", "--task-type", help="Answer parser mode: math or mcq."
+    ),
+    base_url: Optional[str] = typer.Option(
+        None, "--base-url", envvar="TTC_BASE_URL", help="OpenAI-compatible endpoint URL."
+    ),
+    api_key: Optional[str] = typer.Option(
+        None, "--api-key", envvar="TTC_API_KEY", help="API key for endpoint."
+    ),
+    model: Optional[str] = typer.Option(
+        None, "--model", envvar="TTC_MODEL", help="Model name served by endpoint."
+    ),
+    max_concurrency: int = typer.Option(
+        2, "--max-concurrency", min=1, help="Max concurrent inference requests."
+    ),
+    max_tokens: int = typer.Option(
+        1024, "--max-tokens", min=64, help="Max completion tokens per call."
+    ),
+    show_votes: bool = typer.Option(
+        False, "--show-votes/--no-show-votes", help="Also print the candidate vote/score breakdown."
+    ),
+) -> None:
+    """Solve a single prompt using a chosen TTC strategy and return the single best answer."""
+    endpoint = EndpointConfig(max_concurrency=max_concurrency)
+    if base_url:
+        endpoint.base_url = base_url
+    if api_key:
+        endpoint.api_key = api_key
+
+    system_prompt = DEFAULT_MCQ_SYSTEM_PROMPT if task_type == "mcq" else DEFAULT_MATH_SYSTEM_PROMPT
+    model_cfg = ModelConfig(max_tokens=max_tokens, system_prompt=system_prompt)
+    if model:
+        model_cfg.model = model
+
+    strategy_cfg = _resolve_solve_strategy(
+        strategy=strategy,
+        n=n,
+        k_rounds=k_rounds,
+        verify_mode=verify_mode,
+        temperature=temperature,
+        top_p=top_p,
+    )
+
+    async def _run_solve() -> StrategyResult:
+        async with AsyncTTCClient(endpoint, model_cfg) as client:
+            with console.status(f"[bold cyan]Solving with {strategy_cfg.label}..."):
+                return await execute_strategy(
+                    client=client,
+                    question=problem,
+                    config=strategy_cfg,
+                    system_prompt=model_cfg.system_prompt,
+                    task_type=task_type,
+                )
+
+    res = asyncio.run(_run_solve())
+    best = select_best_trajectory(res)
+
+    if best and best.get("text"):
+        console.print(
+            Panel(
+                Markdown(str(best["text"])),
+                title=f"Solution ({strategy_cfg.label})",
+                border_style="cyan",
+            )
+        )
+
+    vote_counts: dict[str, int] = res.metadata.get("vote_counts", {})
+    ans = res.predicted_answer
+    confidence_parts: list[str] = []
+    if ans and ans in vote_counts:
+        total_valid = sum(vote_counts.values())
+        confidence_parts.append(f"Votes: {vote_counts[ans]}/{total_valid}")
+    if best and "verifier_score" in best:
+        confidence_parts.append(f"Verifier Score: {float(best['verifier_score']):.1f}/10")
+    if strategy_cfg.name == "self_refine":
+        confidence_parts.append(f"Rounds: {strategy_cfg.k_rounds}")
+
+    confidence_str = f" | {' | '.join(confidence_parts)}" if confidence_parts else ""
+    console.print(
+        Panel.fit(
+            f"[bold green]Final Answer:[/bold green] [bold]{ans or 'N/A'}[/bold]\n"
+            f"[dim]Strategy: {strategy_cfg.label}{confidence_str} | "
+            f"Tokens: {res.total_tokens} ({res.completion_tokens} completion) | "
+            f"Latency: {res.latency_sec:.2f}s[/dim]",
+            border_style="green",
+        )
+    )
+
+    if show_votes and vote_counts:
+        include_weights = strategy_cfg.name == "self_verify"
+        console.print(
+            Panel(
+                _format_vote_distribution(res, include_weights=include_weights),
+                title=f"Candidate Breakdown ({strategy_cfg.label})",
+                border_style="blue",
+            )
+        )

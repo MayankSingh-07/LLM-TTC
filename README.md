@@ -118,7 +118,22 @@ Outputs:
 - `results/plots/strategy_comparison.png`
 - `results/summary.md`
 
-### 6. Live Side-by-Side Demo
+### 6. Solve a Single Prompt (`ttc solve`) vs. Side-by-Side Comparison (`ttc demo`)
+
+Use `ttc solve` when you want **just the single best reasoning chain and final answer** using your chosen TTC strategy (`greedy`, `majority_vote`, `best_of_n`, `weighted_vote`, `self_verify`, `self_refine`):
+
+```bash
+# Majority Voting (N=8)
+ttc solve "A train travels 60 mph for 2.5 hours, then 80 mph for 1.5 hours. Total distance?" --strategy majority_vote --n 8
+
+# Verifier-Guided Best-of-N (N=4)
+ttc solve "Solve 3x + 7 = 22 for x." --strategy best_of_n --n 4
+
+# Sequential Self-Refine (K=3 rounds)
+ttc solve "What is 17 * 24 - 18?" --strategy self_refine --k-rounds 3
+```
+
+Use `ttc demo` to compare `Greedy (N=1)` side-by-side against `Majority Vote` and `Self-Verify`:
 
 ```bash
 ttc demo "A train travels 60 miles per hour for 2.5 hours, then 80 miles per hour for 1.5 hours. What is the total distance traveled?" \

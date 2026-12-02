@@ -17,6 +17,7 @@ from ttc.strategies import (
     run_majority_vote,
     run_self_refine,
     run_self_verify,
+    select_best_trajectory,
 )
 from ttc.visualize import generate_all_reports
 
@@ -297,4 +298,59 @@ def test_visualize_generates_plots_and_summary(tmp_path: Path) -> None:
     assert len(plot_paths) == 3
     for p in plot_paths:
         assert p.exists() and p.stat().st_size > 0
+
+
+def test_select_best_trajectory_and_solve_cli(monkeypatch: object) -> None:
+    from typer.testing import CliRunner
+
+    import ttc.cli as cli_mod
+
+    # 1. Verifier-guided picks highest-scoring matching trajectory
+    sv_client = MockAsyncClient(
+        [
+            r"Path A: \boxed{42}",
+            r"Path B: \boxed{42}",
+            "Okay. Score: 6/10",
+            "Clean proof. Score: 9.5/10",
+        ]
+    )
+    sv_cfg = StrategyConfig(name="self_verify", n=2, temperature=0.7, top_p=0.9, verify_mode="weighted")
+    sv_res = asyncio.run(run_self_verify(sv_client, "Problem?", sv_cfg))
+    best = select_best_trajectory(sv_res)
+    assert best is not None
+    assert best["index"] == 1
+    assert best["verifier_score"] == 9.5
+
+    # 2. Sequential refine picks final matching round
+    sr_client = MockAsyncClient([r"\boxed{41}", r"\boxed{42}", r"\boxed{42}"])
+    sr_cfg = StrategyConfig(name="self_refine", n=1, k_rounds=2, temperature=0.0, top_p=1.0)
+    sr_res = asyncio.run(run_self_refine(sr_client, "6*7?", sr_cfg))
+    best_sr = select_best_trajectory(sr_res)
+    assert best_sr is not None
+    assert best_sr["round"] == 2
+
+    # 3. CLI strategy resolution & solve command via mocked AsyncTTCClient
+    assert cli_mod._resolve_solve_strategy("best_of_n", 4, 3, "weighted", None, None).verify_mode == "best_of_n"
+    assert cli_mod._resolve_solve_strategy("majority_vote", 8, 3, "weighted", None, None).n == 8
+    assert cli_mod._resolve_solve_strategy("self_refine", 1, 2, "weighted", None, None).k_rounds == 2
+
+    class _FakeClientCtx(MockAsyncClient):
+        def __init__(self, endpoint: object, model_cfg: object) -> None:
+            super().__init__([r"Step 1: 60*2.5=150, 80*1.5=120. Total = \boxed{270}"])
+
+        async def __aenter__(self) -> "_FakeClientCtx":
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    monkeypatch.setattr(cli_mod, "AsyncTTCClient", _FakeClientCtx)  # type: ignore[attr-defined]
+    runner = CliRunner()
+    result = runner.invoke(
+        cli_mod.app,
+        ["solve", "Train distance?", "--strategy", "best_of_n", "--n", "2"],
+    )
+    assert result.exit_code == 0
+    assert "Final Answer:" in result.output
+    assert "270" in result.output
 

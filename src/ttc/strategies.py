@@ -472,3 +472,29 @@ async def execute_strategy(
     if config.name == "self_refine":
         return await run_self_refine(client, question, config, system_prompt, task_type=task_type)
     raise ValueError(f"Unsupported TTC strategy: {config.name!r}")
+
+
+def select_best_trajectory(res: StrategyResult) -> Optional[dict[str, Any]]:
+    """Pick the single best reasoning trajectory matching res.predicted_answer."""
+    if not res.raw_trajectories:
+        return None
+
+    matching = [
+        traj
+        for traj in res.raw_trajectories
+        if res.predicted_answer is not None and traj.get("extracted_answer") == res.predicted_answer
+    ]
+    pool = matching if matching else res.raw_trajectories
+
+    # For sequential refinement, prefer the latest matching round
+    if any("round" in t for t in pool):
+        return max(pool, key=lambda t: int(t.get("round", 0)))
+
+    # For verifier-guided strategies, pick highest verifier_score (tie-break earliest)
+    if any("verifier_score" in t for t in pool):
+        return max(
+            pool,
+            key=lambda t: (float(t.get("verifier_score", 0.0)), -int(t.get("index", 0))),
+        )
+
+    return pool[0]
