@@ -181,14 +181,6 @@ Tested on **100 problems per benchmark** (`seed=42`) using **`Qwen2.5-3B-Instruc
 | **MMLU** | `majority_vote_n4` | **67.00%** (67/100) | 699.6 | 1362.8 | 2062.5 | 6.05s | 8.50s |
 | **MMLU** | `majority_vote_n8` | 66.00% (66/100) | 1399.3 | 2742.9 | 4142.1 | 11.45s | 16.13s |
 
-### GSM8K Plots
-
-![Accuracy vs Compute Budget](docs/plots/accuracy_vs_budget.png)
-
-![Accuracy vs Completion Tokens](docs/plots/accuracy_vs_tokens.png)
-
-![TTC Strategy Comparison](docs/plots/strategy_comparison.png)
-
 ---
 
 ## Limitations & What Can Go Wrong
